@@ -1804,6 +1804,7 @@
 
     const SKIN_CATALOG = [
       { id: "classic", variant: "classic", name: "經典原味花生", price: 0, color: "#6B8E55", releaseAt: "", desc: "IPO 官方標準綠色肚兜造型，每一位信徒的起點。" },
+      { id: "pineapple", variant: "pineapple", name: "鳳梨造型花生", price: 0, color: "#EAB308", ownerOnly: "14171@pnts", releaseAt: "", desc: "Nathan 專屬唯一限定！金黃鳳梨果肉外殼搭配翠綠鳳梨冠葉，全教僅此一顆！" },
       { id: "santa", variant: "santa", name: "聖誕限定 Peanuto", price: 180, color: "#DC2626", releaseAt: "", desc: "戴上紅色聖誕帽與白絨球，感受 2026 聖誕驚喜！" },
       { id: "eat3chicks", variant: "eat3chicks", name: "教祖吃三隻小雞", price: 380, color: "#EA580C", releaseAt: "2026-12-05T00:00", desc: "12/05 聖誕前哨限定！霸氣教祖張口大啖三隻呆萌小雞！" },
       { id: "mj", variant: "mj", name: "Michael Jackson 花生", price: 450, color: "#18181B", releaseAt: "2026-12-20T00:00", desc: "12/20 巨星登場！黑色紳士禮帽、閃耀銀亮片手套與經典舞王皮鞋！" },
@@ -1835,6 +1836,7 @@
 
     const STUDIO_VARIANTS = [
       { id: "classic", name: "經典原味", icon: "sparkles" },
+      { id: "pineapple", name: "鳳梨花生 (Nathan專屬)", icon: "sun" },
       { id: "santa", name: "聖誕限定", icon: "gift" },
       { id: "eat3chicks", name: "教祖吃三隻小雞", icon: "utensils" },
       { id: "mj", name: "Michael Jackson", icon: "music" },
@@ -2339,6 +2341,17 @@ function deleteRowByFirstCol(sheet, targetVal) {
       if (typeof p.points !== "number" || isNaN(p.points)) p.points = 100;
       if (!p.dailyStaySeconds || typeof p.dailyStaySeconds !== "object") p.dailyStaySeconds = {};
       if (!p.dailyEarnedPoints || typeof p.dailyEarnedPoints !== "object") p.dailyEarnedPoints = {};
+      // 確保 Nathan (14171@pnts) 永遠自動擁有專屬「鳳梨造型花生」，且其他帳號不會誤擁有
+      if (account === "14171@pnts") {
+        if (p.unlockedSkins.indexOf("pineapple") === -1) {
+          p.unlockedSkins.push("pineapple");
+        }
+      } else {
+        p.unlockedSkins = p.unlockedSkins.filter(function(id) { return id !== "pineapple"; });
+        if (p.equippedSkin === "pineapple") {
+          p.equippedSkin = "classic";
+        }
+      }
       return p;
     }
 
@@ -2357,7 +2370,7 @@ function deleteRowByFirstCol(sheet, targetVal) {
       const member = state.members.find(function(m) { return m.account === account; });
       const profile = getMemberProfile(account);
       const numDelta = Math.round(Number(delta || 0));
-      profile.points = Math.max(0, profile.points + numDelta);
+      profile.points = profile.points + numDelta;
 
       const today = getTodayDateKey();
       if (numDelta > 0) {
@@ -2517,43 +2530,72 @@ function deleteRowByFirstCol(sheet, targetVal) {
     function renderPeanutoSVG(variant, bibColor) {
       const v = variant || "classic";
       const bellyColor = bibColor || "#6B8E55";
-      const shellFill = v === "gold" ? "#FACC15" : "#E8C391";
-      const shellStroke = v === "gold" ? "#B45309" : "#C5935A";
+      const shellFill = v === "gold" ? "#FACC15" : v === "pineapple" ? "#FACC15" : "#E8C391";
+      const shellStroke = v === "gold" ? "#B45309" : v === "pineapple" ? "#CA8A04" : "#C5935A";
 
       let topAccessory = "";
       let extraOverlay = "";
 
-      if (v === "santa") {
+      if (v === "pineapple") {
         topAccessory = `
-          <path d="M35 19 C38 5 54 4 64 13 L65 19 Z" fill="#DC2626" stroke="#991B1B" stroke-width="2" stroke-linejoin="round"/>
-          <circle cx="65" cy="13" r="4.5" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
-          <rect x="33" y="18" width="34" height="8" rx="4" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+          <!-- 翠綠鳳梨皇冠葉片 -->
+          <g>
+            <path d="M50 20 L38 4 L47 16 Z" fill="#15803D" stroke="#14532D" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M50 20 L62 4 L53 16 Z" fill="#15803D" stroke="#14532D" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M50 20 L50 1 L45 16 L55 16 Z" fill="#22C55E" stroke="#14532D" stroke-width="1.5" stroke-linejoin="round"/>
+            <path d="M44 21 L28 11 L41 19 Z" fill="#16A34A" stroke="#14532D" stroke-width="1.4" stroke-linejoin="round"/>
+            <path d="M56 21 L72 11 L59 19 Z" fill="#16A34A" stroke="#14532D" stroke-width="1.4" stroke-linejoin="round"/>
+          </g>
+        `;
+        extraOverlay = `
+          <!-- 鳳梨菱形斜交格紋與果眼 -->
+          <g stroke="#B45309" stroke-width="1.2" opacity="0.55">
+            <path d="M35 28 L65 58 M32 42 L62 72 M36 60 L54 78 M44 21 L68 45"/>
+            <path d="M65 28 L35 58 M68 42 L38 72 M64 60 L46 78 M56 21 L32 45"/>
+          </g>
+          <g fill="#92400E" opacity="0.65">
+            <circle cx="50" cy="27" r="1.3"/><circle cx="41" cy="36" r="1.3"/><circle cx="59" cy="36" r="1.3"/>
+            <circle cx="50" cy="45" r="1.3"/><circle cx="40" cy="55" r="1.3"/><circle cx="60" cy="55" r="1.3"/>
+            <circle cx="50" cy="65" r="1.3"/><circle cx="43" cy="74" r="1.3"/><circle cx="57" cy="74" r="1.3"/>
+          </g>
+        `;
+      } else if (v === "santa") {
+        topAccessory = `
+          <!-- 紅色聖誕帽與白絨球 -->
+          <g transform="rotate(-12 50 18)">
+            <path d="M31 20 Q50 2 69 20 Z" fill="#DC2626" stroke="#7F1D1D" stroke-width="1.6" stroke-linejoin="round"/>
+            <path d="M52 7 Q68 8 73 21" fill="none" stroke="#DC2626" stroke-width="7" stroke-linecap="round"/>
+            <rect x="29" y="17" width="42" height="6.5" rx="3.2" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+            <circle cx="74" cy="22" r="4.8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+          </g>
         `;
       } else if (v === "eat3chicks") {
         topAccessory = `
-          <polygon points="36,19 41,10 46,16 50,8 54,16 59,10 64,19" fill="#FACC15" stroke="#B45309" stroke-width="1.8" stroke-linejoin="round"/>
+          <!-- 教祖黃金迷你皇冠 -->
+          <polygon points="38,19 42,10 47,16 50,8 53,16 58,10 62,19" fill="#FACC15" stroke="#B45309" stroke-width="1.6" stroke-linejoin="round"/>
         `;
         extraOverlay = `
           <g>
-            <!-- 張開大口吃三隻小雞 -->
-            <ellipse cx="50" cy="48" rx="14" ry="12" fill="#7F1D1D" stroke="#450A0A" stroke-width="2"/>
-            <path d="M38 53 Q50 47 62 53 Q56 59 44 59 Z" fill="#F43F5E"/>
-            <!-- 左側小雞 -->
-            <g transform="translate(27, 43) rotate(-18)">
-              <ellipse cx="9" cy="11" rx="7" ry="8" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.5"/>
-              <path d="M7 3 L9 0 L11 3" fill="#EF4444"/>
-              <circle cx="7" cy="9" r="1.2" fill="#1E293B"/>
-              <polygon points="12,9 17,11 12,13" fill="#F97316"/>
+            <!-- 霸氣大嘴 -->
+            <path d="M37 36 Q50 33 63 36 Q61 52 50 52 Q39 52 37 36 Z" fill="#7F1D1D" stroke="#450A0A" stroke-width="1.6"/>
+            <path d="M41 47 Q50 43 59 47 Q55 51 50 51 Q45 51 41 47 Z" fill="#F43F5E"/>
+            <!-- 嘴邊小雞 1 -->
+            <g transform="translate(42, 37) rotate(-10)">
+              <ellipse cx="8" cy="9" rx="6.5" ry="7.5" fill="#FACC15" stroke="#CA8A04" stroke-width="1.4"/>
+              <path d="M6 2 L8 -1 L10 2" fill="#EF4444"/>
+              <circle cx="6.5" cy="7.5" r="1.1" fill="#1E293B"/>
+              <circle cx="10" cy="7.5" r="1.1" fill="#1E293B"/>
+              <polygon points="7,9.5 9.5,9.5 8.2,12" fill="#F97316"/>
             </g>
-            <!-- 中間小雞 -->
-            <g transform="translate(41, 41)">
+            <!-- 左側小雞 2 -->
+            <g transform="translate(24, 43) rotate(-16)">
               <ellipse cx="9" cy="11" rx="7" ry="8" fill="#FDE047" stroke="#CA8A04" stroke-width="1.5"/>
               <path d="M7 3 L9 0 L11 3" fill="#EF4444"/>
               <circle cx="7" cy="9" r="1.2" fill="#1E293B"/>
               <circle cx="11" cy="9" r="1.2" fill="#1E293B"/>
               <polygon points="7.5,11 10.5,11 9,14" fill="#F97316"/>
             </g>
-            <!-- 右側小雞 -->
+            <!-- 右側小雞 3 -->
             <g transform="translate(56, 44) rotate(18)">
               <ellipse cx="9" cy="11" rx="7" ry="8" fill="#FEF08A" stroke="#CA8A04" stroke-width="1.5"/>
               <path d="M7 3 L9 0 L11 3" fill="#EF4444"/>
@@ -2764,6 +2806,12 @@ function deleteRowByFirstCol(sheet, targetVal) {
           const mergedStay = Object.assign({}, localProf.dailyStaySeconds, remoteProf.dailyStaySeconds || {});
           const mergedEarned = Object.assign({}, localProf.dailyEarnedPoints, remoteProf.dailyEarnedPoints || {});
           const mergedSkins = Array.from(new Set((localProf.unlockedSkins || ["classic"]).concat(remoteProf.unlockedSkins || [])));
+          if (acc === "14171@pnts") {
+            if (mergedSkins.indexOf("pineapple") === -1) mergedSkins.push("pineapple");
+          } else {
+            const pIdx = mergedSkins.indexOf("pineapple");
+            if (pIdx !== -1) mergedSkins.splice(pIdx, 1);
+          }
 
           // 保護今日已完成之每日任務狀態不被雲端舊快取覆蓋
           const keepTodayChallenge = localProf.lastChallengeDate === today || remoteProf.lastChallengeDate === today;
@@ -4299,6 +4347,11 @@ function deleteRowByFirstCol(sheet, targetVal) {
         return;
       }
 
+      if (skin.ownerOnly && skin.ownerOnly !== state.currentUserAccount) {
+        showToast("「" + skin.name + "」為指定信徒專屬限定造型，無法兌換！", "error");
+        return;
+      }
+
       if (!cfg.isReleased) {
         showToast("「" + skin.name + "」將於 " + cfg.releaseLabel + " 正式上市，敬請期待！", "info");
         return;
@@ -4519,6 +4572,10 @@ function deleteRowByFirstCol(sheet, targetVal) {
     }
 
     function adminSetMemberEquippedSkin(account, skinId) {
+      if (skinId === "pineapple" && account !== "14171@pnts") {
+        showToast("「鳳梨造型花生」為 Nathan (14171@pnts) 唯一專屬造型！", "error");
+        return;
+      }
       const prof = getMemberProfile(account);
       const skin = SKIN_CATALOG.find(function(s) { return s.id === skinId; }) || SKIN_CATALOG[0];
       if (prof.unlockedSkins.indexOf(skinId) === -1) {
@@ -4535,6 +4592,10 @@ function deleteRowByFirstCol(sheet, targetVal) {
     function adminToggleMemberSkinUnlock(account, skinId) {
       if (skinId === "classic") {
         showToast("經典原味花生為基礎造型，不可移除", "info");
+        return;
+      }
+      if (skinId === "pineapple") {
+        showToast("「鳳梨造型花生」為 Nathan 唯一專屬造型，不可轉讓或移除！", "info");
         return;
       }
       const prof = getMemberProfile(account);
@@ -4874,13 +4935,16 @@ function deleteRowByFirstCol(sheet, targetVal) {
           const isChick = skin.id === "chick";
           const chickLeft = isChick ? Math.max(0, skin.limit - chickClaimed) : 99;
           const soldOut = isChick && !unlocked && chickLeft <= 0;
-          const lockedByDate = !unlocked && !cfg.isReleased;
+          const lockedByOwner = Boolean(skin.ownerOnly && skin.ownerOnly !== member.account);
+          const lockedByDate = !unlocked && !lockedByOwner && !cfg.isReleased;
 
           let actionBtn = "";
           if (equipped) {
             actionBtn = `<span class="block w-full py-2 text-center rounded-xl bg-emerald-100 text-emerald-800 font-black text-xs">穿戴中</span>`;
           } else if (unlocked) {
             actionBtn = `<button type="button" onclick="handleSkinAction('${skin.id}')" class="w-full py-2 rounded-xl bg-navy text-white font-black text-xs hover:bg-navy-light cursor-pointer">穿戴此造型</button>`;
+          } else if (lockedByOwner) {
+            actionBtn = `<button type="button" disabled class="w-full py-2 rounded-xl bg-amber-100 text-amber-800 font-black text-xs cursor-not-allowed">Nathan 唯一專屬限定</button>`;
           } else if (lockedByDate) {
             actionBtn = `<button type="button" disabled class="w-full py-2 rounded-xl bg-indigo-100 text-indigo-800 font-black text-xs cursor-not-allowed">敬請期待 · ${escapeHtml(cfg.releaseLabel)} 上市</button>`;
           } else if (soldOut) {
@@ -4889,7 +4953,9 @@ function deleteRowByFirstCol(sheet, targetVal) {
             actionBtn = `<button type="button" onclick="handleSkinAction('${skin.id}')" class="w-full py-2 rounded-xl bg-peanut-caramel hover:bg-amber-400 text-navy-dark font-black text-xs cursor-pointer">兌換 (${cfg.price} P)</button>`;
           }
 
-          const limitBadge = isChick
+          const limitBadge = skin.ownerOnly
+            ? `<span class="inline-block px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 font-black text-[10px]">Nathan 唯一專屬 · 全教僅 1 顆</span>`
+            : isChick
             ? `<span class="inline-block px-2 py-0.5 rounded-full bg-amber-200 text-amber-950 font-black text-[10px]">全教限量 3 個 · 剩餘 ${chickLeft} 名額</span>`
             : lockedByDate
             ? `<span class="inline-block px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-black text-[10px]">預定上市：${escapeHtml(cfg.releaseLabel)}</span>`
