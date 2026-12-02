@@ -1863,7 +1863,297 @@
       "「最高指導原則：花生可以沒有你，但你今天絕對不能沒有好心情！」"
     ];
 
-    const GAS_CODE_TEMPLATE = `// 請直接複製右側畫布「Google Apps Script 雲端後端 (Code.gs)」的完整程式碼，\n// 貼入 Google 試算表 → 擴充功能 → Apps Script，並部署為「網頁應用程式（誰可以存取：所有人）」。`;
+    const GAS_CODE_TEMPLATE = `/**
+ * 國際花生組織 IPO · 花生教官方網站雲端試算表後端 (Google Apps Script)
+ */
+const SHEET_NAMES = {
+  CONFIG: "Config",
+  MEMBERS: "Members",
+  PROFILES: "Profiles",
+  LEDGER: "Ledger",
+  WISHES: "Wishes",
+  XMAS_SUBS: "XmasSubs",
+  XMAS_IDEAS: "XmasIdeas",
+  XMAS_VAULT: "XmasVault"
+};
+
+const DEFAULT_SEED_MEMBERS = [
+  ["14072@pnts", "676767", "Yi-Hsun", "教祖", ""],
+  ["14021@pnts", "958473", "Anne", "副教祖", ""],
+  ["14030@pnts", "387233", "Mei", "副教祖", ""],
+  ["14083@pnts", "573728", "Bella", "副教祖", ""],
+  ["14093@pnts", "216761", "Heng", "副教祖", ""],
+  ["testm@pnts", "pntexpo2025", "Myaku Myaku", "副教祖", ""],
+  ["14133@pnts", "732892", "Jerry", "信徒", ""],
+  ["14171@pnts", "847231", "Nathan", "信徒", ""],
+  ["14120@pnts", "435627", "Spencer", "信徒", ""],
+  ["14036@pnts", "637892", "Brian", "信徒", ""],
+  ["14130@pnts", "958439", "Eunice", "信徒", ""],
+  ["14243@pnts", "843723", "Charity", "信徒", ""],
+  ["14190@pnts", "463783", "Kiwi", "信徒", ""],
+  ["14168@pnts", "738290", "Alissa", "信徒", ""],
+  ["14177@pnts", "362783", "ELAINE", "信徒", ""],
+  ["hank@pnts", "293023", "品漢", "信徒", ""],
+  ["14169@pnts", "452678", "Eason", "信徒", ""]
+];
+
+function getOrCreateSheet(ss, name, headers) {
+  let sheet = ss.getSheetByName(name);
+  if (!sheet) {
+    sheet = ss.insertSheet(name);
+    if (headers && headers.length > 0) {
+      sheet.appendRow(headers);
+      sheet.getRange(1, 1, 1, headers.length).setFontWeight("bold");
+    }
+  }
+  return sheet;
+}
+
+function initDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  getOrCreateSheet(ss, SHEET_NAMES.CONFIG, ["key", "value"]);
+  const memSheet = getOrCreateSheet(ss, SHEET_NAMES.MEMBERS, ["account", "password", "name", "role", "dept"]);
+  if (memSheet.getLastRow() <= 1) {
+    memSheet.getRange(2, 1, DEFAULT_SEED_MEMBERS.length, 5).setNumberFormat("@").setValues(DEFAULT_SEED_MEMBERS);
+  }
+  const profSheet = getOrCreateSheet(ss, SHEET_NAMES.PROFILES, [
+    "account", "points", "equippedSkin", "customColor", "unlockedSkins",
+    "lastChallengeDate", "lastOracleDate", "lastEsgDate", "dailyStaySeconds", "dailyEarnedPoints"
+  ]);
+  if (profSheet.getLastRow() <= 1) {
+    const seedProfiles = DEFAULT_SEED_MEMBERS.map(function(m) {
+      return [m[0], 100, "classic", "#6B8E55", '["classic"]', "", "", "", "{}", "{}"];
+    });
+    profSheet.getRange(2, 1, seedProfiles.length, 10).setValues(seedProfiles);
+  }
+  getOrCreateSheet(ss, SHEET_NAMES.LEDGER, ["id", "timeText", "account", "name", "type", "reason", "delta", "balance", "createdAt"]);
+  getOrCreateSheet(ss, SHEET_NAMES.WISHES, ["id", "account", "role", "name", "text", "likes", "createdAt"]);
+  getOrCreateSheet(ss, SHEET_NAMES.XMAS_SUBS, ["account", "name", "role", "createdAt"]);
+  getOrCreateSheet(ss, SHEET_NAMES.XMAS_IDEAS, ["id", "account", "author", "text", "createdAt"]);
+  getOrCreateSheet(ss, SHEET_NAMES.XMAS_VAULT, ["account", "name", "solvedDigits", "lastGuessDate", "lastGuess", "solvedAt"]);
+  return ss;
+}
+
+function buildJsonResponse(obj, callbackName) {
+  const jsonStr = JSON.stringify(obj);
+  if (callbackName && /^[a-zA-Z0-9_]+$/.test(callbackName)) {
+    return ContentService.createTextOutput(callbackName + "(" + jsonStr + ");").setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService.createTextOutput(jsonStr).setMimeType(ContentService.MimeType.JSON);
+}
+
+function executeWriteAction(ss, payload) {
+  if (!payload || !payload.action) return;
+  const lock = LockService.getScriptLock();
+  lock.tryLock(10000);
+  try {
+    const action = payload.action;
+    if (action === "upsertProfile" && payload.account && payload.profile) {
+      upsertProfileRow(ss, payload.account, payload.profile);
+    } else if (action === "adjustPoints" && payload.account && payload.profile) {
+      upsertProfileRow(ss, payload.account, payload.profile);
+      if (payload.entry) appendLedgerRow(ss, payload.entry);
+    } else if (action === "saveMembers" && Array.isArray(payload.members)) {
+      const mSheet = getOrCreateSheet(ss, SHEET_NAMES.MEMBERS, ["account", "password", "name", "role", "dept"]);
+      mSheet.clearContents();
+      mSheet.appendRow(["account", "password", "name", "role", "dept"]);
+      mSheet.getRange(1, 1, 1, 5).setFontWeight("bold");
+      if (payload.members.length > 0) {
+        const rows = payload.members.map(function(m) {
+          return [String(m.account || ""), String(m.password || ""), String(m.name || ""), String(m.role || "信徒"), String(m.dept || "")];
+        });
+        mSheet.getRange(2, 1, rows.length, 5).setNumberFormat("@").setValues(rows);
+      }
+    } else if (action === "setAnnouncement") {
+      setConfigValue(ss, "announcement", String(payload.announcement || ""));
+    } else if (action === "incEsg") {
+      const cSheet = ss.getSheetByName(SHEET_NAMES.CONFIG);
+      const rows = cSheet.getDataRange().getValues();
+      let cur = 42;
+      for (let i = 1; i < rows.length; i++) if (String(rows[i][0]) === "esgCount") cur = Number(rows[i][1] || 42);
+      setConfigValue(ss, "esgCount", cur + 1);
+    } else if (action === "addWish" && payload.entry) {
+      const w = payload.entry;
+      ss.getSheetByName(SHEET_NAMES.WISHES).appendRow([w.id, w.account, w.role, w.name, w.text, Number(w.likes || 1), Number(w.createdAt || Date.now())]);
+    } else if (action === "likeWish" && payload.id) {
+      const wSheet = ss.getSheetByName(SHEET_NAMES.WISHES);
+      const rows = wSheet.getDataRange().getValues();
+      for (let i = 1; i < rows.length; i++) {
+        if (String(rows[i][0]) === String(payload.id)) { wSheet.getRange(i + 1, 6).setValue(Number(rows[i][5] || 0) + 1); break; }
+      }
+    } else if (action === "deleteWish" && payload.id) {
+      deleteRowByFirstCol(ss.getSheetByName(SHEET_NAMES.WISHES), payload.id);
+    } else if (action === "addXmasSub" && payload.entry) {
+      const sSheet = ss.getSheetByName(SHEET_NAMES.XMAS_SUBS);
+      deleteRowByFirstCol(sSheet, payload.entry.account);
+      sSheet.appendRow([payload.entry.account, payload.entry.name, payload.entry.role, Number(payload.entry.createdAt || Date.now())]);
+    } else if (action === "removeXmasSub" && payload.account) {
+      deleteRowByFirstCol(ss.getSheetByName(SHEET_NAMES.XMAS_SUBS), payload.account);
+    } else if (action === "setXmasConfig") {
+      if (payload.xmasPasscode !== undefined) setConfigValue(ss, "xmasPasscode", String(payload.xmasPasscode));
+      if (payload.xmasWinnerName !== undefined) setConfigValue(ss, "xmasWinnerName", String(payload.xmasWinnerName));
+      if (payload.xmasWinnerAccount !== undefined) setConfigValue(ss, "xmasWinnerAccount", String(payload.xmasWinnerAccount));
+      if (payload.resetVault) {
+        const vSheet = getOrCreateSheet(ss, SHEET_NAMES.XMAS_VAULT, ["account", "name", "solvedDigits", "lastGuessDate", "lastGuess", "solvedAt"]);
+        vSheet.clearContents();
+        vSheet.appendRow(["account", "name", "solvedDigits", "lastGuessDate", "lastGuess", "solvedAt"]);
+      }
+    } else if (action === "incXmasLight") {
+      const cSheet = ss.getSheetByName(SHEET_NAMES.CONFIG);
+      const rows = cSheet.getDataRange().getValues();
+      let cur = 12;
+      for (let i = 1; i < rows.length; i++) if (String(rows[i][0]) === "xmasLightCount") cur = Number(rows[i][1] || 12);
+      setConfigValue(ss, "xmasLightCount", cur + 1);
+    } else if (action === "saveTreeDecorations" && Array.isArray(payload.treeDecorations)) {
+      setConfigValue(ss, "treeDecorations", JSON.stringify(payload.treeDecorations));
+    } else if (action === "setSkinOverrides" && payload.skinOverrides) {
+      setConfigValue(ss, "skinOverrides", JSON.stringify(payload.skinOverrides));
+    } else if (action === "saveXmasGuess" && payload.account && payload.record) {
+      upsertXmasVaultRow(ss, payload.account, payload.record);
+      if (payload.winnerName && payload.winnerAccount) {
+        setConfigValue(ss, "xmasWinnerName", String(payload.winnerName));
+        setConfigValue(ss, "xmasWinnerAccount", String(payload.winnerAccount));
+      }
+    } else if (action === "resetAll" && payload.profiles) {
+      Object.keys(payload.profiles).forEach(function(acc) { upsertProfileRow(ss, acc, payload.profiles[acc]); });
+      setConfigValue(ss, "esgCount", 0);
+    }
+    SpreadsheetApp.flush();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function doGet(e) {
+  const params = (e && e.parameter) ? e.parameter : {};
+  const callback = params.callback || "";
+  try {
+    const ss = initDatabase();
+    if (params.payload) executeWriteAction(ss, JSON.parse(params.payload));
+    const cfgRows = ss.getSheetByName(SHEET_NAMES.CONFIG).getDataRange().getValues();
+    let announcement = "", esgCount = 42, xmasPasscode = "1225", xmasWinnerName = "", xmasWinnerAccount = "", xmasLightCount = 12, skinOverrides = {}, treeDecorations = [];
+    for (let i = 1; i < cfgRows.length; i++) {
+      const k = String(cfgRows[i][0] || "").trim();
+      if (k === "announcement") announcement = String(cfgRows[i][1] || "");
+      if (k === "esgCount") esgCount = Number(cfgRows[i][1] || 42);
+      if (k === "xmasPasscode") xmasPasscode = String(cfgRows[i][1] || "1225").trim();
+      if (k === "xmasWinnerName") xmasWinnerName = String(cfgRows[i][1] || "").trim();
+      if (k === "xmasWinnerAccount") xmasWinnerAccount = String(cfgRows[i][1] || "").trim();
+      if (k === "xmasLightCount") xmasLightCount = Number(cfgRows[i][1] || 12);
+      if (k === "skinOverrides") try { skinOverrides = JSON.parse(String(cfgRows[i][1] || "{}")); } catch (err) {}
+      if (k === "treeDecorations") try { treeDecorations = JSON.parse(String(cfgRows[i][1] || "[]")); } catch (err) {}
+    }
+    const memRows = ss.getSheetByName(SHEET_NAMES.MEMBERS).getDataRange().getValues();
+    const members = [];
+    for (let i = 1; i < memRows.length; i++) {
+      if (!memRows[i][0]) continue;
+      members.push({ account: String(memRows[i][0]).trim(), password: String(memRows[i][1] || "").trim(), name: String(memRows[i][2] || "").trim(), role: String(memRows[i][3] || "信徒").trim(), dept: String(memRows[i][4] || "").trim() });
+    }
+    const profRows = ss.getSheetByName(SHEET_NAMES.PROFILES).getDataRange().getValues();
+    const profiles = {};
+    for (let i = 1; i < profRows.length; i++) {
+      const acc = String(profRows[i][0] || "").trim();
+      if (!acc) continue;
+      let unlocked = ["classic"], stayMap = {}, earnedMap = {};
+      try { unlocked = JSON.parse(profRows[i][4] || '["classic"]'); } catch (err) {}
+      try { stayMap = JSON.parse(profRows[i][8] || "{}"); } catch (err) {}
+      try { earnedMap = JSON.parse(profRows[i][9] || "{}"); } catch (err) {}
+      profiles[acc] = { points: Number(profRows[i][1] || 0), equippedSkin: String(profRows[i][2] || "classic"), customColor: String(profRows[i][3] || "#6B8E55"), unlockedSkins: unlocked, lastChallengeDate: String(profRows[i][5] || ""), lastOracleDate: String(profRows[i][6] || ""), lastEsgDate: String(profRows[i][7] || ""), dailyStaySeconds: stayMap, dailyEarnedPoints: earnedMap };
+    }
+    const ledRows = ss.getSheetByName(SHEET_NAMES.LEDGER).getDataRange().getValues();
+    const ledger = [];
+    for (let i = 1; i < ledRows.length; i++) {
+      if (!ledRows[i][0]) continue;
+      ledger.push({ id: String(ledRows[i][0]), timeText: String(ledRows[i][1] || ""), account: String(ledRows[i][2] || ""), name: String(ledRows[i][3] || ""), type: String(ledRows[i][4] || ""), reason: String(ledRows[i][5] || ""), delta: Number(ledRows[i][6] || 0), balance: Number(ledRows[i][7] || 0), createdAt: Number(ledRows[i][8] || 0) });
+    }
+    ledger.sort(function(a, b) { return b.createdAt - a.createdAt; });
+    const wishRows = ss.getSheetByName(SHEET_NAMES.WISHES).getDataRange().getValues();
+    const wishes = [];
+    for (let i = 1; i < wishRows.length; i++) {
+      if (!wishRows[i][0]) continue;
+      wishes.push({ id: String(wishRows[i][0]), account: String(wishRows[i][1]), role: String(wishRows[i][2]), name: String(wishRows[i][3]), text: String(wishRows[i][4]), likes: Number(wishRows[i][5] || 0), createdAt: Number(wishRows[i][6] || 0) });
+    }
+    wishes.sort(function(a, b) { return b.createdAt - a.createdAt; });
+    const subRows = ss.getSheetByName(SHEET_NAMES.XMAS_SUBS).getDataRange().getValues();
+    const xmasSubscribers = [];
+    for (let i = 1; i < subRows.length; i++) {
+      if (!subRows[i][0]) continue;
+      xmasSubscribers.push({ account: String(subRows[i][0]), name: String(subRows[i][1]), role: String(subRows[i][2]), createdAt: Number(subRows[i][3] || 0) });
+    }
+    const vaultRows = ss.getSheetByName(SHEET_NAMES.XMAS_VAULT).getDataRange().getValues();
+    const xmasVaultProgress = {};
+    for (let i = 1; i < vaultRows.length; i++) {
+      const acc = String(vaultRows[i][0] || "").trim();
+      if (!acc) continue;
+      let digits = ["", "", "", ""];
+      try { digits = JSON.parse(vaultRows[i][2] || '["","","",""]'); } catch (err) {}
+      xmasVaultProgress[acc] = { name: String(vaultRows[i][1] || acc), solvedDigits: digits, lastGuessDate: String(vaultRows[i][3] || ""), lastGuess: String(vaultRows[i][4] || ""), solvedAt: Number(vaultRows[i][5] || 0) };
+    }
+    return buildJsonResponse({ ok: true, announcement: announcement, esgCount: esgCount, xmasPasscode: xmasPasscode, xmasWinnerName: xmasWinnerName, xmasWinnerAccount: xmasWinnerAccount, xmasLightCount: xmasLightCount, xmasVaultProgress: xmasVaultProgress, skinOverrides: skinOverrides, treeDecorations: treeDecorations, members: members, profiles: profiles, ledger: ledger.slice(0, 300), wishes: wishes, xmasSubscribers: xmasSubscribers }, callback);
+  } catch (err) {
+    return buildJsonResponse({ ok: false, error: String(err) }, callback);
+  }
+}
+
+function doPost(e) {
+  try {
+    const ss = initDatabase();
+    executeWriteAction(ss, JSON.parse(e && e.postData ? e.postData.contents : "{}"));
+    return buildJsonResponse({ ok: true }, "");
+  } catch (err) {
+    return buildJsonResponse({ ok: false, error: String(err) }, "");
+  }
+}
+
+function appendLedgerRow(ss, ent) {
+  ss.getSheetByName(SHEET_NAMES.LEDGER).appendRow([String(ent.id || "led_" + Date.now()), String(ent.timeText || ""), String(ent.account || ""), String(ent.name || ""), String(ent.type || "點數異動"), String(ent.reason || ""), Number(ent.delta || 0), Number(ent.balance || 0), Number(ent.createdAt || Date.now())]);
+}
+
+function upsertProfileRow(ss, account, p) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.PROFILES);
+  const rows = sheet.getDataRange().getValues();
+  const targetAcc = String(account).trim();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === targetAcc) {
+      let existingStay = {}, existingEarned = {};
+      try { existingStay = JSON.parse(rows[i][8] || "{}"); } catch (e) {}
+      try { existingEarned = JSON.parse(rows[i][9] || "{}"); } catch (e) {}
+      if (p.dailyStaySeconds) Object.keys(p.dailyStaySeconds).forEach(function(k) { existingStay[k] = p.dailyStaySeconds[k]; });
+      if (p.dailyEarnedPoints) Object.keys(p.dailyEarnedPoints).forEach(function(k) { existingEarned[k] = p.dailyEarnedPoints[k]; });
+      const merged = [targetAcc, p.points !== undefined ? Number(p.points) : Number(rows[i][1] || 0), p.equippedSkin || rows[i][2], p.customColor || rows[i][3], p.unlockedSkins ? JSON.stringify(p.unlockedSkins) : rows[i][4], p.lastChallengeDate !== undefined ? p.lastChallengeDate : rows[i][5], p.lastOracleDate !== undefined ? p.lastOracleDate : rows[i][6], p.lastEsgDate !== undefined ? p.lastEsgDate : rows[i][7], JSON.stringify(existingStay), JSON.stringify(existingEarned)];
+      sheet.getRange(i + 1, 1, 1, merged.length).setValues([merged]);
+      return;
+    }
+  }
+  sheet.appendRow([targetAcc, Number(p.points || 0), String(p.equippedSkin || "classic"), String(p.customColor || "#6B8E55"), JSON.stringify(p.unlockedSkins || ["classic"]), String(p.lastChallengeDate || ""), String(p.lastOracleDate || ""), String(p.lastEsgDate || ""), JSON.stringify(p.dailyStaySeconds || {}), JSON.stringify(p.dailyEarnedPoints || {})]);
+}
+
+function upsertXmasVaultRow(ss, account, rec) {
+  const sheet = getOrCreateSheet(ss, SHEET_NAMES.XMAS_VAULT, ["account", "name", "solvedDigits", "lastGuessDate", "lastGuess", "solvedAt"]);
+  const rows = sheet.getDataRange().getValues();
+  const targetAcc = String(account).trim();
+  const vals = [targetAcc, String(rec.name || targetAcc), JSON.stringify(rec.solvedDigits || ["", "", "", ""]), String(rec.lastGuessDate || ""), String(rec.lastGuess || ""), Number(rec.solvedAt || 0)];
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === targetAcc) { sheet.getRange(i + 1, 1, 1, 6).setNumberFormat("@").setValues([vals]); return; }
+  }
+  sheet.appendRow(vals);
+}
+
+function setConfigValue(ss, key, val) {
+  const sheet = ss.getSheetByName(SHEET_NAMES.CONFIG);
+  const rows = sheet.getDataRange().getValues();
+  for (let i = 1; i < rows.length; i++) {
+    if (String(rows[i][0]).trim() === String(key).trim()) { sheet.getRange(i + 1, 2).setValue(val); return; }
+  }
+  sheet.appendRow([key, val]);
+}
+
+function deleteRowByFirstCol(sheet, targetVal) {
+  const rows = sheet.getDataRange().getValues();
+  for (let i = rows.length - 1; i >= 1; i--) {
+    if (String(rows[i][0]).trim() === String(targetVal).trim()) sheet.deleteRow(i + 1);
+  }
+}`;
 
     let lastCloudErrorMsg = "";
     let syncTimerId = null;
@@ -2613,11 +2903,32 @@
     }
 
     function copyGasCodeSnippet() {
+      const textToCopy = GAS_CODE_TEMPLATE;
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(GAS_CODE_TEMPLATE).then(function() {
-          showToast("已複製提示！請直接複製右側畫布 Code.gs 的完整程式碼", "success");
+        navigator.clipboard.writeText(textToCopy).then(function() {
+          showToast("已成功複製完整 Google Apps Script (Code.gs) 程式碼！", "success");
+        }).catch(function() {
+          fallbackCopyText(textToCopy);
         });
+      } else {
+        fallbackCopyText(textToCopy);
       }
+    }
+
+    function fallbackCopyText(text) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand("copy");
+        showToast("已成功複製完整 Google Apps Script (Code.gs) 程式碼！", "success");
+      } catch (e) {
+        showToast("複製失敗，請手動全選上方程式碼區塊複製", "error");
+      }
+      document.body.removeChild(ta);
     }
 
     function saveAndTestCloudUrl() {
@@ -4712,6 +5023,15 @@
             bannerTa.value = state.announcement;
           }
 
+          const scoreMemberSel = document.getElementById("admin-score-member-select");
+          if (scoreMemberSel && document.activeElement !== scoreMemberSel) {
+            const prevSelected = scoreMemberSel.value;
+            scoreMemberSel.innerHTML = state.members.map(function(m) {
+              const p = getMemberProfile(m.account);
+              return `<option value="${escapeHtml(m.account)}" ${m.account === prevSelected ? "selected" : ""}>${escapeHtml(m.name)} (${escapeHtml(m.account)}) · 目前 ${p.points}P</option>`;
+            }).join("");
+          }
+
           const passInp = document.getElementById("admin-xmas-passcode-input");
           if (passInp && document.activeElement !== passInp && !passInp.value) {
             passInp.value = state.xmasPasscode;
@@ -4775,6 +5095,47 @@
                         }">${has ? "✓ " : "+ "}${escapeHtml(s.name)}</button>`;
                       }).join("")}
                     </div>
+                  </td>
+                </tr>
+              `;
+            }).join("");
+          }
+
+          const adminRosterTbody = document.getElementById("admin-roster-tbody");
+          if (adminRosterTbody) {
+            adminRosterTbody.innerHTML = state.members.map(function(m) {
+              const p = getMemberProfile(m.account);
+              const isSelf = m.account === member.account;
+              return `
+                <tr class="hover:bg-amber-50/50">
+                  <td class="py-2 px-2">
+                    <input type="text" value="${escapeHtml(m.name)}" onchange="updateMemberRosterField('${escapeHtml(m.account)}', 'name', this.value)" class="w-24 sm:w-28 px-2 py-1 rounded-lg bg-peanut-cream border border-peanut-light font-bold text-navy text-xs" />
+                  </td>
+                  <td class="py-2 px-2 font-mono text-[11px] text-slate-600 whitespace-nowrap">${escapeHtml(m.account)}</td>
+                  <td class="py-2 px-2">
+                    <input type="text" value="${escapeHtml(m.password)}" onchange="updateMemberRosterField('${escapeHtml(m.account)}', 'password', this.value)" class="w-24 px-2 py-1 rounded-lg bg-peanut-cream border border-peanut-light font-mono text-navy text-xs" />
+                  </td>
+                  <td class="py-2 px-2">
+                    <select onchange="updateMemberRosterField('${escapeHtml(m.account)}', 'role', this.value)" class="px-2 py-1 rounded-lg bg-peanut-cream border border-peanut-light font-bold text-navy text-xs">
+                      <option value="教祖" ${m.role === "教祖" ? "selected" : ""}>教祖</option>
+                      <option value="副教祖" ${m.role === "副教祖" ? "selected" : ""}>副教祖</option>
+                      <option value="信徒" ${m.role === "信徒" ? "selected" : ""}>信徒</option>
+                    </select>
+                  </td>
+                  <td class="py-2 px-2">
+                    <select onchange="updateMemberRosterField('${escapeHtml(m.account)}', 'dept', this.value)" class="px-2 py-1 rounded-lg bg-peanut-cream border border-peanut-light font-bold text-navy text-xs">
+                      <option value="" ${!m.dept ? "selected" : ""}>無</option>
+                      <option value="活動組" ${m.dept === "活動組" ? "selected" : ""}>活動組</option>
+                      <option value="資訊組" ${m.dept === "資訊組" ? "selected" : ""}>資訊組</option>
+                      <option value="供品組" ${m.dept === "供品組" ? "selected" : ""}>供品組</option>
+                    </select>
+                  </td>
+                  <td class="py-2 px-2 text-right font-black text-peanut-deep whitespace-nowrap">${p.points} P</td>
+                  <td class="py-2 px-2 text-right whitespace-nowrap">
+                    ${isSelf
+                      ? `<span class="text-[11px] font-bold text-slate-400">目前登入</span>`
+                      : `<button type="button" onclick="deleteMemberConfirm('${escapeHtml(m.account)}')" class="px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 font-black text-[11px] cursor-pointer">刪除</button>`
+                    }
                   </td>
                 </tr>
               `;
